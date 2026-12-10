@@ -36,8 +36,8 @@ export function drawFace(g, W, H, card, styleName) {
   const col = red ? st.red : st.ink;
   g.fillStyle = col; g.strokeStyle = col; g.textAlign = 'center'; g.textBaseline = 'middle';
   if (st.glow) { g.shadowColor = col; g.shadowBlur = W * 0.05; }
-  const rankFont = `bold ${W * 0.27}px ${st.font}`, suitFont = `${W * 0.22}px "Segoe UI Symbol", "Apple Symbols", serif`;
-  const corner = () => { g.font = rankFont; g.fillText(card.r, W * 0.17, H * 0.1); g.font = suitFont; g.fillText(SUIT[card.s], W * 0.17, H * 0.2); };
+  const rankFont = `bold ${W * 0.36}px ${st.font}`, suitFont = `${W * 0.28}px "Segoe UI Symbol", "Apple Symbols", serif`;
+  const corner = () => { g.font = rankFont; g.fillText(card.r, W * 0.2, H * 0.1); g.font = suitFont; g.fillText(SUIT[card.s], W * 0.2, H * 0.21); };
   corner();
   g.save(); g.translate(W, H); g.rotate(Math.PI); corner(); g.restore();
   const face = ['J', 'Q', 'K'].includes(card.r);
@@ -78,7 +78,7 @@ const faceCache = new Map();
 export function faceTexture(card, hi, style) {
   const key = `${styleKey(style)}${card.r}${card.s}${hi ? 'h' : 'l'}`;
   if (faceCache.has(key)) return faceCache.get(key);
-  const W = hi ? 256 : 160, H = hi ? 358 : 224;
+  const W = hi ? 256 : 200, H = hi ? 358 : 280;
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   drawFace(cv.getContext('2d'), W, H, card, style);
   const t = tex(cv); faceCache.set(key, t); return t;

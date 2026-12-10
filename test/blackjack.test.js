@@ -36,3 +36,17 @@ test('dealer rules incl. soft 17', () => {
 test('shoe has right size', () => {
   assert.equal(makeShoe(6).length, 312);
 });
+
+import { canSplitPair, cardValue } from '../server/blackjack.js';
+test('split pairs: same value only', () => {
+  assert.ok(canSplitPair(C('8', '8')));
+  assert.ok(canSplitPair(C('K', '10')));
+  assert.ok(canSplitPair(C('A', 'A')));
+  assert.ok(!canSplitPair(C('9', '8')));
+  assert.ok(!canSplitPair(C('8', '8', '2')));
+  assert.equal(cardValue({ r: 'Q' }), 10);
+});
+
+test('21 after a split is not a blackjack', () => {
+  assert.deepEqual(settleHand(C('A', 'K'), 100, C('10', '9'), '3:2', false), { result: 'win', payout: 200 });
+});

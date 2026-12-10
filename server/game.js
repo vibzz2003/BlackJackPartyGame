@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
-import { makeShoe, handValue, isBlackjack, dealerShouldHit, settleHand } from './blackjack.js';
+import { makeShoe, handValue, isBlackjack, dealerShouldHit, settleHand, canSplitPair } from './blackjack.js';
 
-export const MAX_SEATS = 6; // betting players; the host is the dealer on top of these
+export const MAX_SEATS = 6; // everyone at the table, host included; the dealer is automated
+const MAX_HANDS = 4; // a player can split up to 4 hands
 const GRACE_MS = 60000;
 const RESULTS_AUTO_MS = 12000;
 
@@ -16,7 +17,6 @@ export const DEFAULTS = {
   timer: 30, // seconds per bet / decision, 0 = untimed
   table: 'green',
   deckStyle: 'classic',
-  startCards: 1, // cards each player gets in the first deal (the 2nd comes on their turn); 2 = standard
 };
 
 const pick = (v, opts, def) => (opts.includes(v) ? v : def);
@@ -37,22 +37,25 @@ export function sanitizeSettings(input = {}, base = DEFAULTS) {
   s.timer = pick(Number(input.timer), [0, 15, 30, 60], base.timer);
   s.table = pick(input.table, ['green', 'blue', 'red', 'black'], base.table);
   s.deckStyle = pick(input.deckStyle, ['classic', 'royal', 'neon', 'minimal', 'vintage', 'emerald'], base.deckStyle);
-  s.startCards = pick(Number(input.startCards), [1, 2], base.startCards);
   return s;
 }
 
 const cleanName = (n) => String(n ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 14);
 const id = () => randomBytes(4).toString('hex');
+const newHand = (cards = [], bet = 0) => ({ cards, bet, doubled: false, split: false, aceSplit: false, status: 'playing', result: '', payout: 0 });
+const stake = (p) => p.hands.reduce((a, h) => a + h.bet, 0) + p.ins;
+const insCost = (p) => Math.floor((p.hands[0]?.bet || 0) / 2);
 
 export function attachGame(wss, options = {}) {
   const speed = options.speed ?? 1; // tests use a small number to run fast
   const rng = options.rng || Math.random;
+  const mkShoe = options.makeShoe || makeShoe; // tests can inject a fixed card order
   const ms = (n) => Math.max(1, Math.round(n * speed));
   const rooms = new Map();
 
   const send = (ws, obj) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); };
   const everyone = (room) => [...room.people.values()];
-  const players = (room) => everyone(room).filter((p) => !p.isHost).sort((a, b) => a.seat - b.seat);
+  const players = (room) => everyone(room).sort((a, b) => a.seat - b.seat);
 
   function newCode() {
     const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -76,10 +79,37 @@ export function attachGame(wss, options = {}) {
   }
 
   // ---------- views ----------
-  function view(room) {
+  function seatView(room, p) {
     const s = room.settings;
-    const inRound = ['dealing', 'playing', 'dealer'].includes(room.phase);
-    const dealerCards = room.dealer.map((c, i) => (i === 1 && room.hole ? null : c));
+    const active = p.hands[p.activeHand];
+    const myTurn = room.phase === 'playing' && room.turnId === p.id && active && active.status === 'playing';
+    const hands = p.hands.map((h) => ({
+      cards: h.cards, bet: h.bet, total: handValue(h.cards).total, soft: handValue(h.cards).soft,
+      status: h.status, result: h.result, payout: h.payout, doubled: h.doubled, split: h.split,
+    }));
+    const settled = room.phase === 'results' && p.state === 'hand';
+    const roundNet = settled ? p.hands.reduce((a, h) => a + h.payout - h.bet, 0) + p.insPayout - p.ins : 0;
+    let outcome = '';
+    if (settled) {
+      if (roundNet > 0) outcome = p.hands.some((h) => h.result === 'blackjack') ? 'blackjack' : 'win';
+      else if (roundNet < 0) outcome = p.hands.every((h) => h.result === 'bust') ? 'bust' : 'lose';
+      else outcome = 'push';
+    }
+    return {
+      id: p.id, name: p.name, seat: p.seat, isHost: p.isHost,
+      money: p.money,
+      net: p.money + (p.inPlay || p.state === 'ready' ? stake(p) : 0) - p.invested,
+      bet: p.hands.reduce((a, h) => a + h.bet, 0),
+      hands, activeHand: p.activeHand,
+      state: p.state, connected: p.connected,
+      ins: p.ins, insChoice: p.insChoice, insCost: insCost(p),
+      canDouble: !!(myTurn && s.doubleDown && active.cards.length === 2 && !active.aceSplit && p.money >= active.bet),
+      canSplit: !!(myTurn && active.cards.length === 2 && !active.aceSplit && p.hands.length < MAX_HANDS && canSplitPair(active.cards) && p.money >= active.bet),
+      roundNet, outcome,
+    };
+  }
+
+  function view(room) {
     const shown = room.dealer.filter((c, i) => !(i === 1 && room.hole));
     return {
       t: 'state',
@@ -87,33 +117,15 @@ export function attachGame(wss, options = {}) {
       hostId: room.hostId,
       phase: room.phase,
       round: room.round,
-      settings: s,
+      settings: room.settings,
       timeLeft: room.deadline ? Math.max(0, room.deadline - Date.now()) : 0,
       turn: room.turnId,
       shoeLeft: room.shoe.length,
       shoeTotal: room.shoeTotal,
       houseNet: room.houseNet,
-      dealer: { cards: dealerCards, total: handValue(shown).total, soft: handValue(shown).soft },
-      seats: players(room).map((p) => ({
-        id: p.id,
-        name: p.name,
-        seat: p.seat,
-        money: p.money,
-        net: p.money + (p.inPlay && room.phase !== 'results' ? p.bet : 0) - p.invested,
-        bet: p.bet,
-        cards: p.cards,
-        total: handValue(p.cards).total,
-        soft: handValue(p.cards).soft,
-        state: p.state,
-        status: p.status,
-        result: p.result,
-        payout: p.payout,
-        doubled: p.doubled,
-        connected: p.connected,
-      })),
+      dealer: { cards: room.dealer.map((c, i) => (i === 1 && room.hole ? null : c)), total: handValue(shown).total, soft: handValue(shown).soft },
+      seats: players(room).map((p) => seatView(room, p)),
       hostName: room.people.get(room.hostId)?.name || '',
-      hostConnected: !!room.people.get(room.hostId)?.connected,
-      inRound,
     };
   }
 
@@ -132,17 +144,24 @@ export function attachGame(wss, options = {}) {
   // ---------- round flow ----------
   const draw = (room) => {
     if (!room.shoe.length) {
-      room.shoe = makeShoe(room.settings.decks, rng);
+      room.shoe = mkShoe(room.settings.decks, rng);
       room.shoeTotal = room.shoe.length;
     }
     return room.shoe.pop();
   };
 
+  function resetPlayer(p) {
+    p.hands = [];
+    p.activeHand = 0;
+    p.ins = 0; p.insChoice = null; p.insPayout = 0;
+    p.inPlay = false;
+  }
+
   function startBetting(room) {
     const s = room.settings;
     room.round++;
     if (!room.shoe.length || room.shoe.length < room.shoeTotal * 0.25) {
-      room.shoe = makeShoe(s.decks, rng);
+      room.shoe = mkShoe(s.decks, rng);
       room.shoeTotal = room.shoe.length;
       if (room.round > 1) say(room, 'The dealer shuffled a fresh shoe.');
     }
@@ -151,13 +170,7 @@ export function attachGame(wss, options = {}) {
     room.turnId = null;
     room.order = [];
     for (const p of players(room)) {
-      p.cards = [];
-      p.bet = 0;
-      p.doubled = false;
-      p.status = '';
-      p.result = '';
-      p.payout = 0;
-      p.inPlay = false;
+      resetPlayer(p);
       p.state = p.money >= s.minBet ? 'betting' : 'out';
     }
     room.phase = 'betting';
@@ -190,29 +203,66 @@ export function attachGame(wss, options = {}) {
     }
     room.phase = 'dealing';
     room.order = bettors.map((p) => p.id);
+    for (const p of bettors) { p.hands = [newHand([], p.pendingBet)]; p.state = 'hand'; p.inPlay = true; }
+    // standard deal: every player 2 face-up cards, dealer 1 up + 1 down
     for (let pass = 0; pass < 2; pass++) {
-      if (pass < room.settings.startCards) for (const p of bettors) p.cards.push(draw(room));
+      for (const p of bettors) p.hands[0].cards.push(draw(room));
       room.dealer.push(draw(room));
     }
     room.hole = true;
-    for (const p of bettors) { p.state = 'hand'; p.status = 'playing'; p.inPlay = true; }
     broadcast(room);
-    schedule(room, ms(900 + 330 * (bettors.length * room.settings.startCards + 2)), () => afterDeal(room));
+    schedule(room, ms(900 + 330 * (bettors.length * 2 + 2)), () => afterDeal(room));
   }
 
   function afterDeal(room) {
-    const upValue = handValue([room.dealer[0]]).total;
-    if ((upValue === 10 || upValue === 11) && isBlackjack(room.dealer)) {
-      room.hole = false;
-      for (const p of players(room)) if (p.state === 'hand') while (p.cards.length < 2) p.cards.push(draw(room));
-      say(room, 'Dealer has Blackjack!');
+    for (const p of players(room)) {
+      if (p.state === 'hand' && isBlackjack(p.hands[0].cards)) p.hands[0].status = 'blackjack';
+    }
+    const up = room.dealer[0];
+    if (up.r === 'A') { // dealer shows an Ace: offer insurance
+      room.phase = 'insurance';
+      for (const p of players(room)) {
+        if (p.state !== 'hand') continue;
+        p.insChoice = insCost(p) >= 1 && p.money >= insCost(p) && p.connected ? null : 'no';
+      }
+      const s = room.settings;
+      clearTimer(room);
+      if (s.timer) schedule(room, s.timer * 1000, () => resolveInsurance(room), true);
       broadcast(room);
-      schedule(room, ms(1200), () => finishRound(room));
+      checkInsuranceDone(room);
       return;
     }
+    if (handValue([up]).total === 10 && isBlackjack(room.dealer)) { dealerBlackjack(room); return; }
+    startTurns(room);
+  }
+
+  function checkInsuranceDone(room) {
+    if (room.phase !== 'insurance') return;
+    const open = players(room).filter((p) => p.state === 'hand' && p.insChoice === null && p.connected);
+    if (!open.length) schedule(room, ms(700), () => resolveInsurance(room));
+  }
+
+  function resolveInsurance(room) {
+    if (room.phase !== 'insurance') return;
+    for (const p of players(room)) if (p.state === 'hand' && p.insChoice === null) p.insChoice = 'no';
+    if (isBlackjack(room.dealer)) { dealerBlackjack(room); return; }
+    for (const p of players(room)) if (p.ins) room.houseNet += p.ins; // insurance lost
+    if (players(room).some((p) => p.ins)) say(room, 'Dealer does not have Blackjack: insurance bets lose.');
+    startTurns(room);
+  }
+
+  function dealerBlackjack(room) {
+    room.phase = 'dealer';
+    room.hole = false;
     for (const p of players(room)) {
-      if (p.state === 'hand' && isBlackjack(p.cards)) p.status = 'blackjack';
+      if (p.ins) { p.insPayout = p.ins * 3; p.money += p.insPayout; room.houseNet -= p.ins * 2; }
     }
+    say(room, 'Dealer has Blackjack!');
+    broadcast(room);
+    schedule(room, ms(1300), () => finishRound(room));
+  }
+
+  function startTurns(room) {
     room.phase = 'playing';
     room.turnIdx = -1;
     nextTurn(room);
@@ -222,22 +272,13 @@ export function attachGame(wss, options = {}) {
     clearTimer(room);
     while (++room.turnIdx < room.order.length) {
       const p = room.people.get(room.order[room.turnIdx]);
-      if (!p || p.state !== 'hand' || p.status !== 'playing') continue;
-      if (!p.connected) { p.status = 'stand'; continue; }
-      if (p.cards.length < 2) { // second card comes on the player's turn
-        p.cards.push(draw(room));
-        if (isBlackjack(p.cards)) {
-          p.status = 'blackjack';
-          room.turnId = null;
-          broadcast(room);
-          schedule(room, ms(1100), () => nextTurn(room));
-          return;
-        }
-      }
+      if (!p || p.state !== 'hand') continue;
+      const first = p.hands.findIndex((h) => h.status === 'playing');
+      if (first < 0) continue;
+      if (!p.connected) { p.hands.forEach((h) => { if (h.status === 'playing') h.status = 'stand'; }); continue; }
+      p.activeHand = first;
       room.turnId = p.id;
-      if (room.settings.timer) {
-        schedule(room, room.settings.timer * 1000, () => act(room, p, 'stand'), true);
-      }
+      armTurnTimer(room, p);
       broadcast(room);
       return;
     }
@@ -245,37 +286,64 @@ export function attachGame(wss, options = {}) {
     dealerPlay(room);
   }
 
+  function armTurnTimer(room, p) {
+    if (room.settings.timer) schedule(room, room.settings.timer * 1000, () => act(room, p, 'stand'), true);
+  }
+
+  // After a hand finishes: move to the player's next hand, or on to the next player.
+  function afterHand(room, p) {
+    for (let i = p.activeHand + 1; i < p.hands.length; i++) {
+      const h = p.hands[i];
+      if (h.status === 'playing' && handValue(h.cards).total === 21) h.status = 'stand';
+      if (h.status === 'playing') {
+        p.activeHand = i;
+        broadcast(room);
+        schedule(room, ms(700), () => { armTurnTimer(room, p); broadcast(room); });
+        return;
+      }
+    }
+    room.turnId = null;
+    broadcast(room);
+    schedule(room, ms(800), () => nextTurn(room));
+  }
+
   function act(room, p, action) {
     if (room.phase !== 'playing' || room.turnId !== p.id) return;
     const s = room.settings;
-    if (action === 'hit') {
-      p.cards.push(draw(room));
-    } else if (action === 'double') {
-      if (!s.doubleDown || p.cards.length !== 2 || p.money < p.bet) return;
-      p.money -= p.bet;
-      p.bet *= 2;
-      p.doubled = true;
-      p.cards.push(draw(room));
-    } else if (action !== 'stand') return;
+    const h = p.hands[p.activeHand];
+    if (!h || h.status !== 'playing') return;
 
-    const total = handValue(p.cards).total;
-    if (total > 21) p.status = 'bust';
-    else if (action === 'stand' || action === 'double' || total === 21) p.status = 'stand';
+    if (action === 'hit') {
+      h.cards.push(draw(room));
+    } else if (action === 'double') {
+      if (!s.doubleDown || h.cards.length !== 2 || h.aceSplit || p.money < h.bet) return;
+      p.money -= h.bet; h.bet *= 2; h.doubled = true;
+      h.cards.push(draw(room));
+      h.status = 'stand';
+    } else if (action === 'split') {
+      if (h.cards.length !== 2 || h.aceSplit || p.hands.length >= MAX_HANDS || !canSplitPair(h.cards) || p.money < h.bet) return;
+      p.money -= h.bet;
+      const second = newHand([h.cards.pop()], h.bet);
+      h.split = second.split = true;
+      h.cards.push(draw(room)); second.cards.push(draw(room));
+      if (h.cards[0].r === 'A') { h.aceSplit = second.aceSplit = true; h.status = second.status = 'stand'; } // one card on each ace
+      p.hands.splice(p.activeHand + 1, 0, second);
+    } else if (action !== 'stand') return;
+    else h.status = 'stand';
+
+    const total = handValue(h.cards).total;
+    if (total > 21) h.status = 'bust';
+    else if (total === 21 && h.status === 'playing') h.status = 'stand';
     broadcast(room);
-    if (p.status !== 'playing') {
-      room.turnId = null;
-      schedule(room, ms(800), () => nextTurn(room));
-    } else if (s.timer) {
-      schedule(room, s.timer * 1000, () => act(room, p, 'stand'), true);
-      broadcast(room);
-    }
+    if (h.status !== 'playing') afterHand(room, p);
+    else armTurnTimer(room, p);
   }
 
   function dealerPlay(room) {
     room.phase = 'dealer';
     room.hole = false;
     broadcast(room);
-    const live = players(room).some((p) => p.state === 'hand' && !['bust', 'blackjack'].includes(p.status));
+    const live = players(room).some((p) => p.state === 'hand' && p.hands.some((h) => !['bust', 'blackjack'].includes(h.status)));
     const step = () => {
       if (live && dealerShouldHit(room.dealer, room.settings.hitSoft17)) {
         room.dealer.push(draw(room));
@@ -294,13 +362,14 @@ export function attachGame(wss, options = {}) {
     const s = room.settings;
     for (const p of players(room)) {
       if (p.state !== 'hand') continue;
-      const { result, payout } = settleHand(p.cards, p.bet, room.dealer, s.bjPays);
-      p.result = result;
-      p.payout = payout;
-      p.money += payout;
-      room.houseNet += p.bet - payout;
+      for (const h of p.hands) {
+        const { result, payout } = settleHand(h.cards, h.bet, room.dealer, s.bjPays, !h.split);
+        h.result = result; h.payout = payout;
+        p.money += payout;
+        room.houseNet += h.bet - payout;
+      }
       p.inPlay = false;
-      if (result === 'blackjack') say(room, `${p.name} got Blackjack!`);
+      if (p.hands.some((h) => h.result === 'blackjack')) say(room, `${p.name} got Blackjack!`);
     }
     room.phase = 'results';
     clearTimer(room);
@@ -312,16 +381,17 @@ export function attachGame(wss, options = {}) {
   function removePerson(room, p) {
     if (p.dropTimer) clearTimeout(p.dropTimer);
     if (p.isHost) {
-      for (const q of everyone(room)) send(q.ws, { t: 'closed', msg: 'The dealer left, so the table was closed.' });
+      for (const q of everyone(room)) send(q.ws, { t: 'closed', msg: 'The host left, so the table was closed.' });
       clearTimer(room);
       rooms.delete(room.code);
       return;
     }
     room.people.delete(p.id);
-    if (p.inPlay && room.phase !== 'results') { room.houseNet += p.bet; p.inPlay = false; }
+    if (p.inPlay && room.phase !== 'results') { room.houseNet += stake(p); p.inPlay = false; }
     say(room, `${p.name} left the table.`);
     if (room.phase === 'playing' && room.turnId === p.id) { room.turnId = null; nextTurn(room); }
     else if (room.phase === 'betting') { broadcast(room); checkAllReady(room); return; }
+    else if (room.phase === 'insurance') { broadcast(room); checkInsuranceDone(room); return; }
     broadcast(room);
   }
 
@@ -335,6 +405,7 @@ export function attachGame(wss, options = {}) {
     p.dropTimer = setTimeout(() => removePerson(room, p), ms(GRACE_MS));
     if (room.phase === 'playing' && room.turnId === p.id) act(room, p, 'stand');
     else if (room.phase === 'betting') checkAllReady(room);
+    else if (room.phase === 'insurance') checkInsuranceDone(room);
     broadcast(room);
   }
 
@@ -348,17 +419,17 @@ export function attachGame(wss, options = {}) {
 
   function newPerson(room, name, isHost) {
     const taken = new Set(everyone(room).map((p) => p.name.toLowerCase()));
-    let nm = cleanName(name) || (isHost ? 'Dealer' : 'Player');
+    let nm = cleanName(name) || 'Player';
     for (let i = 2; taken.has(nm.toLowerCase()); i++) nm = `${cleanName(name).slice(0, 11) || 'Player'} ${i}`;
     const s = room.settings;
     const used = new Set(players(room).map((p) => p.seat));
-    let seat = -1;
-    if (!isHost) for (let i = 0; i < MAX_SEATS; i++) if (!used.has(i)) { seat = i; break; }
+    let seat = 0;
+    while (used.has(seat)) seat++;
     const p = {
       id: id(), token: randomBytes(8).toString('hex'), name: nm, isHost, seat,
       ws: null, connected: false, dropTimer: null,
-      money: isHost ? 0 : s.startMoney, invested: isHost ? 0 : s.startMoney,
-      cards: [], bet: 0, doubled: false, state: 'waiting', status: '', result: '', payout: 0, inPlay: false,
+      money: s.startMoney, invested: s.startMoney,
+      state: 'waiting', pendingBet: 0, hands: [], activeHand: 0, ins: 0, insChoice: null, insPayout: 0, inPlay: false,
       lastChat: 0,
     };
     room.people.set(p.id, p);
@@ -417,7 +488,7 @@ export function attachGame(wss, options = {}) {
         const now = Date.now();
         if (!text || now - p.lastChat < ms(400)) return;
         p.lastChat = now;
-        const msg = { t: 'chat', from: p.id, name: p.name, dealer: p.isHost, text, ts: now };
+        const msg = { t: 'chat', from: p.id, name: p.name, host: p.isHost, text, ts: now };
         room.chat.push(msg);
         if (room.chat.length > 50) room.chat.shift();
         for (const q of everyone(room)) send(q.ws, msg);
@@ -431,15 +502,16 @@ export function attachGame(wss, options = {}) {
       case 'settings':
         if (!p.isHost || room.phase !== 'lobby') return err('Settings can only be changed in the lobby.');
         room.settings = sanitizeSettings(m.settings, s);
+        for (const q of players(room)) { q.money = room.settings.startMoney; q.invested = room.settings.startMoney; }
         broadcast(room);
         break;
       case 'start':
         if (!p.isHost || room.phase !== 'lobby') return;
-        if (!players(room).length) return err('Wait for at least one player to join.');
+        if (players(room).length < 2) return err('You need at least 2 players to start.');
         room.houseNet = 0;
         room.round = 0;
         room.shoe = [];
-        for (const q of players(room)) { q.money = s.startMoney; q.invested = s.startMoney; }
+        for (const q of players(room)) { q.money = s.startMoney; q.invested = s.startMoney; resetPlayer(q); }
         startBetting(room);
         break;
       case 'bet': {
@@ -447,7 +519,8 @@ export function attachGame(wss, options = {}) {
         const amt = Math.round(Number(m.amount));
         if (!Number.isFinite(amt) || amt < s.minBet || amt > s.maxBet) return err(`Bet must be between ${s.minBet} and ${s.maxBet}.`);
         if (amt > p.money) return err('Not enough chips.');
-        p.bet = amt;
+        p.pendingBet = amt;
+        p.hands = [newHand([], amt)]; // shown as the bet on the table until the deal
         p.money -= amt;
         p.state = 'ready';
         broadcast(room);
@@ -459,7 +532,16 @@ export function attachGame(wss, options = {}) {
         if (!players(room).some((q) => q.state === 'ready')) return err('No bets placed yet.');
         deal(room);
         break;
-      case 'hit': case 'stand': case 'double':
+      case 'insurance': {
+        if (room.phase !== 'insurance' || p.state !== 'hand' || p.insChoice !== null) return;
+        const cost = insCost(p);
+        if (m.take && p.money >= cost && cost >= 1) { p.money -= cost; p.ins = cost; p.insChoice = 'yes'; }
+        else p.insChoice = 'no';
+        broadcast(room);
+        checkInsuranceDone(room);
+        break;
+      }
+      case 'hit': case 'stand': case 'double': case 'split':
         act(room, p, m.t);
         break;
       case 'next':
@@ -469,8 +551,9 @@ export function attachGame(wss, options = {}) {
       case 'lobby':
         if (!p.isHost || !['results', 'betting'].includes(room.phase)) return;
         for (const q of players(room)) {
-          if (q.inPlay) { q.money += q.bet; q.inPlay = false; } // refund unfinished bets
-          q.cards = []; q.bet = 0; q.state = 'waiting'; q.status = ''; q.result = '';
+          if (q.inPlay || q.state === 'ready') q.money += stake(q); // refund unfinished bets
+          resetPlayer(q);
+          q.state = 'waiting';
         }
         room.dealer = []; room.hole = false; room.turnId = null;
         clearTimer(room);
@@ -487,7 +570,7 @@ export function attachGame(wss, options = {}) {
             else if (q.state === 'out') q.state = 'waiting';
           }
         }
-        say(room, 'The dealer refilled broke players.');
+        say(room, 'The host refilled broke players.');
         broadcast(room);
         break;
       }

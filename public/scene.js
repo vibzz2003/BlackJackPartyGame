@@ -86,9 +86,9 @@ export function createScene(canvas, { mobile }) {
     const g = decalCv.getContext('2d'); g.clearRect(0, 0, 1024, 760);
     const px = (x) => ((x + W) / (2 * W)) * 1024, pz = (z) => ((z - Z_TOP) / (Z_FRONT - Z_TOP)) * 760;
     g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = 'rgba(242,193,78,.8)'; g.strokeStyle = 'rgba(242,193,78,.55)'; g.lineWidth = 3;
-    g.font = 'bold 54px Georgia, serif'; g.fillText(`BLACKJACK PAYS ${s.bjPays}`, px(0), pz(-0.7));
-    g.font = '34px Georgia, serif'; g.fillStyle = 'rgba(255,255,255,.55)';
-    g.fillText(`Dealer ${s.hitSoft17 ? 'hits' : 'stands on'} soft 17${s.hitSoft17 ? '' : ''}  ·  ${s.doubleDown ? 'Double down allowed' : 'No doubling'}`, px(0), pz(-0.05));
+    g.font = 'bold 44px Georgia, serif'; g.fillText(`BLACKJACK PAYS ${s.bjPays}`, px(0), pz(0.15));
+    g.font = '26px Georgia, serif'; g.fillStyle = 'rgba(255,255,255,.55)';
+    g.fillText(`Dealer ${s.hitSoft17 ? 'hits' : 'stands on'} soft 17 · Insurance pays 2:1 · ${s.doubleDown ? 'Double & split allowed' : 'Split allowed, no doubling'}`, px(0), pz(0.6));
     g.beginPath(); g.ellipse(px(0), pz(0), ((W - 0.5) / (2 * W)) * 1024, ((Z_FRONT - 0.5) / (Z_FRONT - Z_TOP)) * 760, 0, 0, Math.PI); g.stroke();
     g.beginPath(); g.moveTo(px(-W + 0.5), pz(Z_TOP + 0.5)); g.lineTo(px(W - 0.5), pz(Z_TOP + 0.5)); g.stroke();
     decalTex.needsUpdate = true;
@@ -108,14 +108,18 @@ export function createScene(canvas, { mobile }) {
   const layout = { seats: [], dealerZ: -2.4, cardScale: 1 };
   function computeLayout() {
     const wide = !compact;
-    const R = wide ? 5.7 : 3.7, Rchip = wide ? 6.9 : 4.8, Rlabel = wide ? 7.7 : 5.5, cz = wide ? -2.2 : -1.5, span = wide ? 56 : 40;
-    layout.cardScale = wide ? 1.3 : 0.9;
-    layout.dealerZ = wide ? -2.5 : -2.5;
+    const R = wide ? 5.3 : 3.3, Rchip = wide ? 7.0 : 4.9, Rlabel = wide ? 7.9 : 5.6, cz = wide ? -2.2 : -1.5, span = wide ? 56 : 44;
+    layout.cardScale = wide ? 1.8 : 1.15;
+    layout.dealerZ = -1.9;
     layout.seats = [];
     for (let i = 0; i < SEATS; i++) {
       const th = THREE.MathUtils.degToRad(-span + (2 * span * i) / (SEATS - 1));
       const at = (r) => new THREE.Vector3(r * Math.sin(th), 0, cz + r * Math.cos(th));
-      layout.seats.push({ hand: at(R), chip: at(Rchip), label: at(Rlabel), th });
+      const hand = at(R);
+      if (!wide) { // phones: hands sit behind their chips, neighbouring seats in two staggered rows so they don't pile up
+        hand.x = at(Rchip).x; hand.z = at(Rchip).z - (i % 2 ? 3.7 : 2.0);
+      }
+      layout.seats.push({ hand, chip: at(Rchip), label: at(Rlabel), th });
     }
   }
 
@@ -173,12 +177,14 @@ export function createScene(canvas, { mobile }) {
   const hi = !mobile;
   const faceMat = (c) => new THREE.MeshLambertMaterial({ map: faceTexture(c, hi, backStyle) });
 
-  function cardTarget(ownerKey, seatIdx, i, n) {
-    const sc = layout.cardScale, sp = 0.4 * sc;
-    if (ownerKey === 'D') return { pos: new THREE.Vector3((i - (n - 1) / 2) * 0.72 * sc, CARD_Y + i * 0.014, layout.dealerZ), rz: 0 };
-    const h = layout.seats[seatIdx].hand;
-    const fan = (i - (n - 1) / 2) * sp * 0.6;
-    return { pos: new THREE.Vector3(h.x + fan, CARD_Y + i * 0.014, h.z - 0.35 * sc + i * 0.3 * sc), rz: 0 };
+  // position of card i (of n) in hand h (of nh) for a seat, or in the dealer's row
+  function cardTarget(ownerKey, seatIdx, h, nh, i, n) {
+    const sc = layout.cardScale;
+    if (ownerKey === 'D') return { pos: new THREE.Vector3((i - (n - 1) / 2) * 0.62 * sc, CARD_Y + i * 0.014, layout.dealerZ) };
+    const base = layout.seats[seatIdx].hand;
+    const hx = (h - (nh - 1) / 2) * (nh > 1 ? 0.95 : 0) * sc;
+    const fan = (i - (n - 1) / 2) * 0.2 * sc;
+    return { pos: new THREE.Vector3(base.x + hx + fan, CARD_Y + i * 0.014, base.z - 0.3 * sc + i * 0.22 * sc) };
   }
 
   function makeCard(key, card) {
@@ -201,7 +207,10 @@ export function createScene(canvas, { mobile }) {
       backStyle = state.settings.deckStyle; backMat = new THREE.MeshLambertMaterial({ map: backTexture(backStyle) });
       for (const k of [...cards.keys()]) { scene.remove(cards.get(k)); cards.delete(k); }
     }
-    const owners = [{ key: 'D', seat: -1, list: state.dealer.cards }, ...state.seats.map((s) => ({ key: s.id, seat: s.seat, list: s.cards }))];
+    const owners = [
+      ...state.seats.flatMap((s) => s.hands.map((hd, h) => ({ key: `${s.id}.${h}`, seat: s.seat, h, nh: s.hands.length, list: hd.cards }))),
+      { key: 'D', seat: -1, h: 0, nh: 1, list: state.dealer.cards },
+    ];
     const wanted = new Set();
     const clock = now();
     if (spawnClock < clock) spawnClock = clock;
@@ -212,7 +221,7 @@ export function createScene(canvas, { mobile }) {
         const key = `${o.key}:${i}`; wanted.add(key);
         const card = o.list[i];
         const id = card ? card.r + card.s : null;
-        const tg = cardTarget(o.key, o.seat, i, o.list.length);
+        const tg = cardTarget(o.key, o.seat, o.h, o.nh, i, o.list.length);
         let m = cards.get(key);
         if (m && m.userData.id !== id && !(m.userData.id === null && id)) { dropCard(key); m.userData.key = ''; m = null; }
         if (!m) {
@@ -267,8 +276,8 @@ export function createScene(canvas, { mobile }) {
     const used = new Set();
     for (const s of state.seats) {
       used.add(s.seat);
-      const won = s.result === 'win' || s.result === 'blackjack';
-      const key = `${s.bet}|${won ? s.payout : 0}`;
+      const won = s.outcome === 'win' || s.outcome === 'blackjack';
+      const key = `${s.bet}|${won ? s.roundNet : 0}`;
       const cur = stacks.get(s.seat);
       if (cur && cur.key === key) continue;
       if (cur) { scene.remove(cur.bet); if (cur.pay) scene.remove(cur.pay); stacks.delete(s.seat); }
@@ -276,7 +285,7 @@ export function createScene(canvas, { mobile }) {
       const base = layout.seats[s.seat].chip;
       const bet = buildStack(s.bet, true); bet.position.set(base.x - (won ? 0.5 : 0), FELT_Y, base.z); scene.add(bet);
       let pay = null;
-      if (won) { pay = buildStack(s.payout - s.bet, true); pay.position.set(base.x + 0.55, FELT_Y, base.z + 0.1); scene.add(pay); }
+      if (won) { pay = buildStack(s.roundNet, true); pay.position.set(base.x + 0.55, FELT_Y, base.z + 0.1); scene.add(pay); }
       stacks.set(s.seat, { key, bet, pay });
     }
     for (const [seat, v] of [...stacks]) if (!used.has(seat)) { scene.remove(v.bet); if (v.pay) scene.remove(v.pay); stacks.delete(seat); }
@@ -309,7 +318,7 @@ export function createScene(canvas, { mobile }) {
   }
 
   // ---- state sync ----
-  let hostView = false;
+  const hostView = false; // everyone sits at the player side; the dealer is automated
   let lastState = null;
   const seenResults = new Set();
   function sync(state, youId) {
@@ -317,8 +326,6 @@ export function createScene(canvas, { mobile }) {
     lastState = state;
     felt.material.color.setHex(FELTS[state.settings.table] || FELTS.green);
     drawDecal(state.settings);
-    const isHost = state.hostId === youId;
-    if (isHost !== hostView) { hostView = isHost; resetCamera(); }
     syncCards(state);
     syncChips(state);
     const bySeat = new Map(state.seats.map((s) => [s.seat, s]));
@@ -328,10 +335,10 @@ export function createScene(canvas, { mobile }) {
       if (s) {
         mode = 'seat';
         if (state.turn === s.id) mode = 'turn';
-        else if (state.phase === 'results' && s.result) mode = s.result === 'win' || s.result === 'blackjack' ? 'win' : s.result === 'push' ? 'push' : 'lose';
+        else if (state.phase === 'results' && s.outcome) mode = s.outcome === 'win' || s.outcome === 'blackjack' ? 'win' : s.outcome === 'push' ? 'push' : 'lose';
       }
       r.userData.mode = mode;
-      if (s && state.phase === 'results' && (s.result === 'win' || s.result === 'blackjack')) {
+      if (s && state.phase === 'results' && (s.outcome === 'win' || s.outcome === 'blackjack')) {
         const k = `${state.round}:${s.id}`;
         if (!seenResults.has(k)) { seenResults.add(k); burst(layout.seats[i].chip); }
       }
@@ -343,7 +350,7 @@ export function createScene(canvas, { mobile }) {
     const aspect = camera.aspect || 1.6;
     const vf = THREE.MathUtils.degToRad(camera.fov);
     const hf = 2 * Math.atan(Math.tan(vf / 2) * aspect);
-    const halfW = compact ? 4.2 : 8.6, halfD = compact ? 4.6 : 5.0;
+    const halfW = compact ? 4.6 : 8.6, halfD = compact ? 5.4 : 5.8;
     const polar = compact ? 0.82 : 0.95;
     const dW = halfW / Math.tan(hf / 2), dH = (halfD * Math.sin(polar) + 1.5) / Math.tan(vf / 2);
     const dist = Math.max(dW, dH, 9) * (compact ? 1.08 : 1.22);
@@ -404,7 +411,9 @@ export function createScene(canvas, { mobile }) {
     onFrame: (cb) => frameCbs.push(cb),
     seatLabel: (i) => layout.seats[i].label.clone().setY(FELT_Y),
     seatHand: (i) => layout.seats[i].hand.clone().setY(FELT_Y + 0.4),
-    dealerLabel: () => new THREE.Vector3(0, FELT_Y, layout.dealerZ - (hostView ? -1.1 : 1.0)),
+    dealerLabel: () => new THREE.Vector3(0, FELT_Y, -4.6),
+    dealerHandAnchor: () => new THREE.Vector3(0, FELT_Y + 0.2, layout.dealerZ - 0.55 * layout.cardScale),
+    handAnchor: (i, h, nh) => { const b = layout.seats[i].hand; const sc = layout.cardScale; return new THREE.Vector3(b.x + (h - (nh - 1) / 2) * (nh > 1 ? 0.95 : 0) * sc, FELT_Y + 0.2, b.z - 0.3 * sc - 0.55 * sc); },
     isCompact: () => compact,
     debug: () => ({ aspect: camera.aspect, pos: camera.position.toArray().map((n) => +n.toFixed(1)), dist: camera.position.distanceTo(controls.target), w: canvas.clientWidth, h: canvas.clientHeight, compact, cards: cards.size, anims: anims.size, children: scene.children.filter((c) => c.geometry === cardGeo).length }),
   };

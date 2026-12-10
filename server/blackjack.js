@@ -25,6 +25,10 @@ export function handValue(cards) {
   return { total, soft: aces > 0 };
 }
 
+export const cardValue = (c) => (c.r === 'A' ? 11 : ['10', 'J', 'Q', 'K'].includes(c.r) ? 10 : Number(c.r));
+// Two cards may be split when they have the same value (any two ten-value cards, or a pair of aces)
+export const canSplitPair = (cards) => cards.length === 2 && cardValue(cards[0]) === cardValue(cards[1]);
+
 export const isBlackjack = (cards) => cards.length === 2 && handValue(cards).total === 21;
 
 export function dealerShouldHit(cards, hitSoft17) {
@@ -34,10 +38,11 @@ export function dealerShouldHit(cards, hitSoft17) {
 }
 
 // Returns { result, payout }: payout is the money handed back (stake included).
-export function settleHand(cards, bet, dealerCards, bjPays) {
+// natural=false for hands made by splitting: 21 on two cards there is just 21, not a blackjack.
+export function settleHand(cards, bet, dealerCards, bjPays, natural = true) {
   const pv = handValue(cards).total;
   const dv = handValue(dealerCards).total;
-  const pbj = isBlackjack(cards);
+  const pbj = natural && isBlackjack(cards);
   const dbj = isBlackjack(dealerCards);
   if (pv > 21) return { result: 'bust', payout: 0 };
   if (pbj && dbj) return { result: 'push', payout: bet };

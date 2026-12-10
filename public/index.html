@@ -17,7 +17,7 @@
 <section id="menu" class="screen">
   <div class="panel menu-panel">
     <h1>♠ Blackjack <span>Party</span></h1>
-    <p class="sub">Host a table as the dealer, or join friends with a room code.</p>
+    <p class="sub">Host a table or join friends with a room code. The dealer is automated.</p>
     <label>Your name<input id="nameIn" maxlength="14" placeholder="e.g. Sam" autocomplete="off"></label>
     <div class="tabs">
       <button id="tabCreate" class="tab on">Host a table</button>
@@ -72,10 +72,12 @@
         <button id="betGo" class="btn primary big">Place bet</button>
       </div>
     </div>
+    <div id="insBox" hidden><p id="insTxt"></p><div class="row"><button id="insYes" class="btn primary big">Insure</button><button id="insNo" class="btn big">No thanks</button></div></div>
     <div id="actBox" hidden>
       <button id="hitBtn" class="btn primary big">Hit <kbd>H</kbd></button>
       <button id="standBtn" class="btn big">Stand <kbd>S</kbd></button>
       <button id="dblBtn" class="btn big">Double <kbd>D</kbd></button>
+      <button id="splitBtn" class="btn big">Split <kbd>P</kbd></button>
     </div>
     <div id="hostBox" hidden>
       <button id="dealBtn" class="btn primary big">Deal now</button>

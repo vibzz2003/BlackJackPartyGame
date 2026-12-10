@@ -1,6 +1,6 @@
 // Smoke test. Local:   npm run smoke
 // Deployed:            node tools/smoke.js https://your-app.onrender.com
-// Checks static files, then plays 2 full rounds with a dealer + 3 bot players over websockets.
+// Checks static files, then plays 2 full rounds with a host + 3 bot players (automated dealer) over websockets.
 import WebSocket from 'ws';
 import { startServer } from '../server/index.js';
 
@@ -40,14 +40,14 @@ const until = async (fn, label, ms = 90000) => {
 try {
   const dealer = client('Dealer');
   await dealer.ready;
-  dealer.send({ t: 'create', name: 'Dealer', settings: { decks: 2, timer: 15, minBet: 10, maxBet: 100, startMoney: 500 } });
+  dealer.send({ t: 'create', name: 'Host', settings: { decks: 2, timer: 15, minBet: 10, maxBet: 100, startMoney: 500 } });
   await until(() => dealer.code, 'room created');
   ok(!!dealer.code, `room created (${dealer.code})`);
 
   const bots = ['Ann', 'Ben', 'Cy'].map(client);
   for (const b of bots) { await b.ready; b.send({ t: 'join', name: b.name, code: dealer.code }); }
   await until(() => bots.every((b) => b.id), 'bots joined');
-  ok(dealer.state?.seats.length === 3, '3 players seated');
+  ok(dealer.state?.seats.length === 4, 'host + 3 players seated');
 
   bots[0].send({ t: 'chat', text: 'hello table' });
   await until(() => dealer.chat.some((m) => m.text === 'hello table'), 'chat delivered');
@@ -56,12 +56,17 @@ try {
   dealer.send({ t: 'start' });
   for (let round = 1; round <= 2; round++) {
     await until(() => dealer.state.phase === 'betting' && dealer.state.round === round, `round ${round} betting`);
-    for (const b of bots) b.send({ t: 'bet', amount: 20 });
-    // players act whenever it is their turn
+    for (const b of [dealer, ...bots]) b.send({ t: 'bet', amount: 20 });
+    // everyone acts whenever it is their turn (host included)
     const loop = setInterval(() => {
-      for (const b of bots) {
+      for (const b of [dealer, ...bots]) {
         const s = b.state, me = s?.seats.find((x) => x.id === b.id);
-        if (s?.phase === 'playing' && s.turn === b.id) b.send({ t: me.total < 15 ? 'hit' : 'stand' });
+        if (!me) continue;
+        if (s.phase === 'insurance' && me.insChoice === null) b.send({ t: 'insurance', take: round === 1 });
+        if (s.phase === 'playing' && s.turn === b.id) {
+          const h = me.hands[me.activeHand];
+          b.send({ t: me.canSplit ? 'split' : h.total < 15 ? 'hit' : 'stand' });
+        }
       }
     }, 80);
     await until(() => dealer.state.phase === 'results' && dealer.state.round === round, `round ${round} results`);
@@ -69,7 +74,7 @@ try {
     const st = dealer.state;
     ok(st.dealer.cards.every(Boolean), `round ${round}: dealer hole card revealed`);
     const total = st.seats.reduce((a, s) => a + s.money, 0) + st.houseNet;
-    ok(total === 3 * 500, `round ${round}: money is conserved (players + house = ${total})`);
+    ok(total === 4 * 500, `round ${round}: money is conserved (players + house = ${total})`);
     if (round === 1) dealer.send({ t: 'next' });
   }
   ok(bots.every((b) => b.errors.length === 0), 'no errors sent to players');

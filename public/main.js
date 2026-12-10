@@ -10,7 +10,7 @@ window.__bj = scene;
 const money = (n) => `$${Math.round(n).toLocaleString('en-US')}`;
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-const DEFAULTS = { decks: 4, startMoney: 1000, minBet: 10, maxBet: 500, bjPays: '3:2', hitSoft17: false, doubleDown: true, timer: 30, table: 'green', deckStyle: 'classic', startCards: 1 };
+const DEFAULTS = { decks: 4, startMoney: 1000, minBet: 10, maxBet: 500, bjPays: '3:2', hitSoft17: false, doubleDown: true, timer: 30, table: 'green', deckStyle: 'classic' };
 const FELT_CSS = { green: '#0f6b3a', blue: '#14407a', red: '#7a1522', black: '#1f2128' };
 const CHIP_VALUES = [{ v: 5, c: '#c62828' }, { v: 10, c: '#1f63c8' }, { v: 25, c: '#1f8a3f' }, { v: 50, c: '#d98a1d' }, { v: 100, c: '#202226' }, { v: 500, c: '#7a3fb0' }];
 
@@ -23,7 +23,6 @@ function settingsForm(container, values, onChange) {
   container.innerHTML = `
     <div class="grid2">
       <label>Number of decks<select data-k="decks">${[1, 2, 4, 6, 8].map((n) => `<option value="${n}">${n} deck${n > 1 ? 's' : ''} (${n * 52} cards)</option>`).join('')}</select></label>
-      <label>First deal<select data-k="startCards"><option value="1">1 card each (2nd on your turn)</option><option value="2">2 cards each (standard)</option></select></label>
       <label>Starting chips<input data-k="startMoney" type="number" inputmode="numeric" min="100" step="100"></label>
       <label>Round timer<select data-k="timer"><option value="0">Off (no limit)</option><option value="15">15 sec</option><option value="30">30 sec</option><option value="60">60 sec</option></select></label>
       <label>Min bet<input data-k="minBet" type="number" inputmode="numeric" min="1"></label>
@@ -128,15 +127,16 @@ $('nameIn').addEventListener('keydown', (e) => { if (e.key === 'Enter') ($('join
 if (saved()) { const s = saved(); connect(() => send({ t: 'resume', code: s.code, token: s.token })); }
 
 // ---------- game rendering ----------
-let pending = 0, lastBet = 0, phaseKey = '', turnKey = '', timer = { at: 0, total: 0, key: '', tick: -1 };
+let pending = 0, lastBet = 0, phaseKey = '', timer = { at: 0, total: 0, key: '', tick: -1 };
 const labels = new Map();
-let settingsGet = null, settingsTimer = null, settingsFor = '';
+let settingsFor = '', settingsTimer = null;
 const announced = new Set();
 
-function mk(cls) { const d = document.createElement('div'); d.className = cls; $('labels').appendChild(d); return d; }
-function labelFor(key) {
-  if (!labels.has(key)) labels.set(key, { name: mk('lbl'), hand: mk('lbl hand') });
-  return labels.get(key);
+function labelEl(key, kind) {
+  let L = labels.get(key);
+  if (!L) { const el = document.createElement('div'); $('labels').appendChild(el); L = { el, kind }; labels.set(key, L); }
+  L.kind = kind;
+  return L;
 }
 
 function onState(st) {
@@ -162,8 +162,8 @@ function onState(st) {
 
   renderLobby(st, isHost);
   renderControls(st, me, isHost);
-  renderBoard(st, me);
-  renderLabels(st, me);
+  renderBoard(st);
+  renderLabels(st);
   announce(st, prev, me, isHost);
 }
 
@@ -174,14 +174,13 @@ function renderLobby(st, isHost) {
   $('lobby').hidden = !lob;
   if (!lob) return;
   $('lobbyCode').textContent = st.code;
-  $('lobbyPlayers').innerHTML = `<span class="chip-tag host">♛ ${esc(st.hostName)} (dealer)</span>` +
-    st.seats.map((s) => `<span class="chip-tag">${esc(s.name)}${s.connected ? '' : ' …'}</span>`).join('');
+  $('lobbyPlayers').innerHTML = st.seats.map((s) => `<span class="chip-tag ${s.isHost ? 'host' : ''}">${s.isHost ? '♛ ' : ''}${esc(s.name)}${s.isHost ? ' (host)' : ''}${s.connected ? '' : ' …'}</span>`).join('');
   const s = st.settings;
   if (isHost) {
     if (settingsFor !== st.code) {
       settingsFor = st.code;
       $('lobbySettings').innerHTML = '<details><summary>Table settings</summary><div id="lobbyForm"></div></details>';
-      settingsGet = settingsForm($('lobbyForm'), s, (vals) => { clearTimeout(settingsTimer); settingsTimer = setTimeout(() => send({ t: 'settings', settings: vals }), 250); });
+      settingsForm($('lobbyForm'), s, (vals) => { clearTimeout(settingsTimer); settingsTimer = setTimeout(() => send({ t: 'settings', settings: vals }), 250); });
     }
   } else {
     settingsFor = '';
@@ -190,10 +189,10 @@ function renderLobby(st, isHost) {
       <span>Bets <b>${money(s.minBet)}–${money(s.maxBet)}</b></span><span>Blackjack <b>${s.bjPays}</b></span>
       <span>Timer <b>${s.timer ? s.timer + 's' : 'off'}</b></span><span>Double <b>${s.doubleDown ? 'yes' : 'no'}</b></span>
       <span>Soft 17 <b>${s.hitSoft17 ? 'dealer hits' : 'dealer stands'}</b></span><span>Table <b>${s.table}</b></span>
-      <span>Deck style <b>${DECK_STYLES[s.deckStyle]?.name || s.deckStyle}</b></span><span>First deal <b>${s.startCards} card${s.startCards > 1 ? 's' : ''}</b></span></div></details>`;
+      <span>Deck style <b>${DECK_STYLES[s.deckStyle]?.name || s.deckStyle}</b></span></div></details>`;
   }
-  $('startBtn').hidden = !isHost; $('startBtn').disabled = st.seats.length < 1;
-  $('lobbyHint').textContent = isHost ? (st.seats.length ? 'Open the table when everyone is seated. Up to 6 players can join.' : 'Waiting for at least one player to join…') : 'Waiting for the dealer to open the table…';
+  $('startBtn').hidden = !isHost; $('startBtn').disabled = st.seats.length < 2;
+  $('lobbyHint').textContent = isHost ? (st.seats.length >= 2 ? 'Start when everyone is seated. Up to 6 players. The dealer is automated.' : 'Waiting for at least one more player to join…') : 'Waiting for the host to start the game…';
 }
 
 function renderControls(st, me, isHost) {
@@ -207,16 +206,22 @@ function renderControls(st, me, isHost) {
     const chipsEl = $('chips');
     const vals = CHIP_VALUES.filter((c) => c.v <= s.maxBet);
     if (!vals.length || vals[0].v > s.minBet) vals.unshift({ v: s.minBet, c: '#555' });
-    chipsEl.innerHTML = vals.map((c) => `<button class="chipbtn" style="--c:${c.c}" data-v="${c.v}" ${me.money - pending < Math.min(c.v, 1) || pending + c.v > Math.min(s.maxBet, me.money) ? 'disabled' : ''}>${c.v}</button>`).join('');
+    chipsEl.innerHTML = vals.map((c) => `<button class="chipbtn" style="--c:${c.c}" data-v="${c.v}" ${pending + c.v > Math.min(s.maxBet, me.money) ? 'disabled' : ''}>${c.v}</button>`).join('');
     chipsEl.querySelectorAll('button').forEach((b) => b.onclick = () => { pending = clampBet(pending + Number(b.dataset.v), st, me); sfx.chip(); renderControls(st, me, isHost); });
     $('betGo').disabled = pending < s.minBet || pending > me.money;
     $('betGo').textContent = pending >= s.minBet ? `Place bet ${money(pending)}` : `Min bet ${money(s.minBet)}`;
   }
-  // actions
+  // insurance (dealer shows an Ace)
+  const insuring = st.phase === 'insurance' && me?.state === 'hand' && me.insChoice === null;
+  $('insBox').hidden = !insuring;
+  if (insuring) { $('insTxt').textContent = `Dealer shows an Ace. Insurance costs ${money(me.insCost)} and pays 2 : 1 if the dealer has Blackjack.`; $('insYes').textContent = `Insure ${money(me.insCost)}`; }
+  // hit / stand / double / split
   const myTurn = st.phase === 'playing' && st.turn === you && me;
   $('actBox').hidden = !myTurn;
-  if (myTurn) $('dblBtn').disabled = !(s.doubleDown && me.cards.length === 2 && me.money >= me.bet);
-  if (myTurn) $('dblBtn').hidden = !s.doubleDown;
+  if (myTurn) {
+    $('dblBtn').hidden = !s.doubleDown; $('dblBtn').disabled = !me.canDouble;
+    $('splitBtn').disabled = !me.canSplit;
+  }
   // host bar
   const readyN = st.seats.filter((x) => x.state === 'ready').length;
   const anyBroke = st.seats.some((x) => x.money < s.minBet && !['hand', 'ready'].includes(x.state));
@@ -232,61 +237,66 @@ function renderControls(st, me, isHost) {
   let txt = '';
   if (st.phase === 'betting') {
     if (me?.state === 'ready') txt = `Bet ${money(me.bet)} placed${waiting ? ` · waiting for ${waiting} more` : ''}`;
-    else if (me?.state === 'out') txt = 'You are out of chips. Ask the dealer to refill.';
-    else if (isHost) txt = readyN ? `${readyN} bet${readyN > 1 ? 's' : ''} in${waiting ? ` · waiting for ${waiting}` : ''}` : 'Waiting for bets…';
-    else if (!me) txt = 'Spectating';
-    if (!st.seats.some((x) => x.state === 'betting' || x.state === 'ready')) txt = isHost ? 'Everyone is broke. Refill or go back to the lobby.' : 'Everyone is out of chips. Waiting for the dealer.';
+    else if (me?.state === 'out') txt = 'You are out of chips.' + (isHost ? ' Use Refill.' : ' Ask the host to refill.');
+    else if (me?.state === 'betting') txt = 'Place your bet';
+    if (!st.seats.some((x) => x.state === 'betting' || x.state === 'ready')) txt = isHost ? 'Everyone is broke. Refill or go back to the lobby.' : 'Everyone is out of chips. Waiting for the host.';
   } else if (st.phase === 'dealing') txt = 'Dealing…';
-  else if (st.phase === 'playing') txt = cur ? (cur.id === you ? 'Your turn: hit, stand or double' : `${cur.name} is deciding…`) : '';
+  else if (st.phase === 'insurance') txt = insuring ? 'Insurance?' : 'Waiting for insurance decisions…';
+  else if (st.phase === 'playing') txt = cur ? (cur.id === you ? 'Your turn' : `${cur.name} is deciding…`) : '';
   else if (st.phase === 'dealer') txt = 'Dealer plays…';
   else if (st.phase === 'results') {
-    if (me?.result) txt = { blackjack: `Blackjack! +${money(me.payout - me.bet)}`, win: `You win +${money(me.payout - me.bet)}`, push: 'Push: bet returned', lose: `Dealer wins. −${money(me.bet)}`, bust: `Bust. −${money(me.bet)}` }[me.result];
-    else if (isHost) txt = `House ${st.houseNet >= 0 ? 'is up' : 'is down'} ${money(Math.abs(st.houseNet))}`;
-    else txt = 'Round over';
+    if (me?.outcome) {
+      const n = me.roundNet;
+      txt = { blackjack: `Blackjack! +${money(n)}`, win: `You win +${money(n)}`, push: 'Push: bet returned', lose: `Dealer wins. −${money(-n)}`, bust: `Bust. −${money(-n)}` }[me.outcome];
+    } else txt = 'Round over';
   }
   $('status').textContent = txt;
 }
 
-function renderBoard(st, me) {
-  const rows = st.seats.map((s) => `<div class="brow ${s.id === you ? 'me' : ''} ${s.connected ? '' : 'off'}"><span class="n">${esc(s.name)}</span><span>${money(s.money)} <span class="${s.net >= 0 ? 'pos' : 'neg'}">${s.net >= 0 ? '+' : '−'}${money(Math.abs(s.net))}</span></span></div>`).join('');
-  $('board').innerHTML = `<h3>Players</h3>${rows || '<div class="muted">No players yet</div>'}<div class="brow"><span class="n">♛ ${esc(st.hostName)} (house)</span><span class="${st.houseNet >= 0 ? 'pos' : 'neg'}">${st.houseNet >= 0 ? '+' : '−'}${money(Math.abs(st.houseNet))}</span></div>`;
+function renderBoard(st) {
+  const rows = st.seats.map((s) => `<div class="brow ${s.id === you ? 'me' : ''} ${s.connected ? '' : 'off'}"><span class="n">${s.isHost ? '♛ ' : ''}${esc(s.name)}</span><span>${money(s.money)} <span class="${s.net >= 0 ? 'pos' : 'neg'}">${s.net >= 0 ? '+' : '−'}${money(Math.abs(s.net))}</span></span></div>`).join('');
+  $('board').innerHTML = `<h3>Players</h3>${rows || '<div class="muted">No players yet</div>'}<div class="brow"><span class="n">Dealer (house)</span><span class="${st.houseNet >= 0 ? 'pos' : 'neg'}">${st.houseNet >= 0 ? '+' : '−'}${money(Math.abs(st.houseNet))}</span></div>`;
 }
 
 const RES = { blackjack: ['BLACKJACK', 'win'], win: ['WIN', 'win'], push: ['PUSH', ''], lose: ['LOSE', 'lose'], bust: ['BUST', 'lose'] };
-function renderLabels(st, me) {
+const totText = (h) => (h.soft && h.status === 'playing' && h.total < 21 ? `${h.total - 10}/${h.total}` : `${h.total}`);
+
+function renderLabels(st) {
   const used = new Set();
   for (const s of st.seats) {
-    used.add(s.id);
-    const L = labelFor(s.id); L.seat = s.seat; L.kind = 'seat';
-    const cls = `lbl ${s.id === you ? 'me' : ''} ${st.turn === s.id ? 'turn' : ''} ${s.connected ? '' : 'off'}`;
-    L.name.className = cls;
-    L.name.innerHTML = `<span class="nm">${esc(s.name)}</span><span class="mn">${money(s.money)}${s.bet && !scene.isCompact() ? ` · bet ${money(s.bet)}` : ''}</span>`;
-    const r = RES[s.result];
-    const bust = s.total > 21;
-    L.hand.className = 'lbl hand';
-    L.hand.innerHTML = s.cards.length ? `<span class="tot ${bust ? 'bust' : s.status === 'blackjack' ? 'bj' : ''}">${s.total}</span>${s.doubled ? ' <b style="color:var(--gold)">×2</b>' : ''}${r && st.phase === 'results' ? `<span class="st ${r[1]}">${r[0]}</span>` : s.status === 'stand' && st.phase !== 'results' ? '<span class="st">STAND</span>' : ''}` : '';
+    const nk = `${s.id}:name`; used.add(nk);
+    const L = labelEl(nk, 'name'); L.seat = s.seat;
+    L.el.className = `lbl ${s.id === you ? 'me' : ''} ${st.turn === s.id ? 'turn' : ''} ${s.connected ? '' : 'off'}`;
+    L.el.innerHTML = `<span class="nm">${s.isHost ? '♛ ' : ''}${esc(s.name)}</span><span class="mn">${money(s.money)}${s.bet && !scene.isCompact() ? ` · bet ${money(s.bet)}` : ''}</span>`;
+    s.hands.forEach((h, i) => {
+      const hk = `${s.id}:h${i}`; used.add(hk);
+      const H = labelEl(hk, 'hand'); H.seat = s.seat; H.h = i; H.n = s.hands.length;
+      const r = st.phase === 'results' && RES[h.result];
+      const active = st.turn === s.id && s.activeHand === i && s.hands.length > 1;
+      H.el.className = `lbl hand ${active ? 'active' : ''}`;
+      H.el.innerHTML = h.cards.length >= 1 && st.phase !== 'betting' ? `<span class="tot ${h.total > 21 ? 'bust' : h.status === 'blackjack' ? 'bj' : ''}">${totText(h)}</span>${h.doubled ? '<b class="x2">×2</b>' : ''}${r ? `<span class="st ${r[1]}">${r[0]}</span>` : h.status === 'blackjack' ? '<span class="st win">BLACKJACK</span>' : h.status === 'stand' && st.phase === 'playing' ? '<span class="st">STAND</span>' : ''}` : '';
+    });
   }
-  // dealer
-  const D = labelFor('dealer'); D.kind = 'dealer'; used.add('dealer');
   const dc = st.dealer.cards;
-  D.name.className = 'lbl dealer'; D.hand.className = 'lbl hand';
-  D.name.innerHTML = `<span class="nm">♛ ${st.hostId === you ? 'You · Dealer' : esc(st.hostName) + ' · Dealer'}</span>`;
-  D.hand.innerHTML = dc.length ? `<span class="tot ${st.dealer.total > 21 ? 'bust' : ''}">${st.dealer.total}${dc.includes(null) ? '+' : ''}</span>` : '';
-  for (const [k, L] of [...labels]) if (!used.has(k)) { L.name.remove(); L.hand.remove(); labels.delete(k); }
+  used.add('dealer:name'); used.add('dealer:hand');
+  const DN = labelEl('dealer:name', 'dealer'); DN.el.className = 'lbl dealer';
+  DN.el.innerHTML = '<span class="nm">♠ Dealer</span>';
+  const DH = labelEl('dealer:hand', 'dealerhand'); DH.el.className = 'lbl hand';
+  DH.el.innerHTML = dc.length ? `<span class="tot ${st.dealer.total > 21 ? 'bust' : ''}">${st.dealer.total}${dc.includes(null) ? '+' : ''}</span>` : '';
+  for (const [k, L] of [...labels]) if (!used.has(k)) { L.el.remove(); labels.delete(k); }
 }
 
 scene.onFrame(() => {
   const c = scene.isCompact();
   for (const L of labels.values()) {
-    let a, b;
-    if (L.kind === 'dealer') { a = scene.dealerLabel(); b = scene.dealerLabel(); }
-    else { a = scene.seatLabel(L.seat); b = scene.seatHand(L.seat); }
-    const p = scene.toScreen(a), q = scene.toScreen(b);
-    L.name.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, ${L.kind === 'dealer' ? '-110%' : '0'})`;
-    L.hand.style.transform = L.kind === 'dealer'
-      ? `translate(${p.x}px, ${p.y}px) translate(-50%, 4px)`
-      : `translate(${q.x}px, ${q.y - (c ? 6 : 10)}px) translate(-50%, -100%)`;
-    L.name.style.display = L.hand.style.display = p.front ? '' : 'none';
+    let a, dy = '0';
+    if (L.kind === 'dealer') { a = scene.dealerLabel(); dy = '-110%'; }
+    else if (L.kind === 'dealerhand') { a = scene.dealerHandAnchor(); dy = '-100%'; }
+    else if (L.kind === 'hand') { a = scene.handAnchor(L.seat, L.h, L.n); dy = '-100%'; }
+    else a = scene.seatLabel(L.seat);
+    const p = scene.toScreen(a);
+    L.el.style.transform = `translate(${p.x}px, ${p.y - (L.kind === 'hand' ? (c ? 4 : 8) : 0)}px) translate(-50%, ${dy})`;
+    L.el.style.display = p.front ? '' : 'none';
   }
   // timer bar
   const wrap = $('timerWrap');
@@ -297,7 +307,8 @@ scene.onFrame(() => {
     const sec = Math.ceil(left / 1000);
     $('timerTxt').textContent = `${sec}s`;
     $('timerBar').classList.toggle('low', sec <= 5);
-    if (sec <= 5 && sec !== timer.tick && sec > 0 && (state.turn === you || (state.phase === 'betting' && state.seats.find((x) => x.id === you)?.state === 'betting'))) sfx.tick();
+    const mine = state.seats.find((x) => x.id === you);
+    if (sec <= 5 && sec !== timer.tick && sec > 0 && (state.turn === you || (state.phase === 'betting' && mine?.state === 'betting') || (state.phase === 'insurance' && mine?.insChoice === null))) sfx.tick();
     timer.tick = sec;
   } else wrap.hidden = true;
 });
@@ -312,24 +323,24 @@ function floater(seatIdx, text, cls) {
   const d = document.createElement('div'); d.className = `float ${cls}`; d.textContent = text;
   d.style.left = `${p.x}px`; d.style.top = `${p.y - 30}px`; $('floaters').appendChild(d); setTimeout(() => d.remove(), 1900);
 }
-function announce(st, prev, me, isHost) {
+function announce(st, prev, me) {
   if (st.phase === 'playing' && st.turn === you && prev?.turn !== you) { sfx.turn(); banner('Your turn', 1100); }
   if (st.phase === 'betting' && prev?.phase !== 'betting' && me?.state === 'betting') banner('Place your bets', 1400);
+  if (st.phase === 'insurance' && prev?.phase !== 'insurance') banner('Insurance?', 1400);
   if (st.phase === 'results') {
     for (const s of st.seats) {
       const key = `${st.round}:${s.id}`;
-      if (!s.result || announced.has(key)) continue;
+      if (!s.outcome || announced.has(key)) continue;
       announced.add(key);
-      const net = s.payout - s.bet;
+      const net = s.roundNet;
       floater(s.seat, net > 0 ? `+${money(net)}` : net < 0 ? `−${money(-net)}` : 'Push', net > 0 ? 'win' : net < 0 ? 'lose' : 'push');
       if (s.id === you) {
-        if (s.result === 'blackjack') { sfx.bj(); banner('BLACKJACK!'); }
-        else if (s.result === 'win') { sfx.win(); banner('You win!'); }
-        else if (s.result === 'push') banner('Push');
-        else { sfx.lose(); banner(s.result === 'bust' ? 'Bust!' : 'Dealer wins'); }
+        if (s.outcome === 'blackjack') { sfx.bj(); banner('BLACKJACK!'); }
+        else if (s.outcome === 'win') { sfx.win(); banner('You win!'); }
+        else if (s.outcome === 'push') banner('Push');
+        else { sfx.lose(); banner(s.outcome === 'bust' ? 'Bust!' : 'Dealer wins'); }
       }
     }
-    if (isHost && !announced.has(`${st.round}:host`)) { announced.add(`${st.round}:host`); banner('Round over'); }
   }
 }
 
@@ -337,7 +348,7 @@ function announce(st, prev, me, isHost) {
 let unread = 0;
 function addChat(m, quiet) {
   const el = document.createElement('div');
-  el.className = `msg ${m.system ? 'sys' : ''} ${m.dealer ? 'dealer' : ''}`;
+  el.className = `msg ${m.system ? 'sys' : ''} ${m.host ? 'dealer' : ''}`;
   el.innerHTML = m.system ? esc(m.text) : `<b>${esc(m.name)}</b> ${esc(m.text)}`;
   const log = $('chatLog'); const stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
   log.appendChild(el); if (stick) log.scrollTop = log.scrollHeight;
@@ -355,6 +366,9 @@ $('chatForm').onsubmit = (e) => { e.preventDefault(); const t = $('chatIn').valu
 
 // ---------- buttons ----------
 $('betClear').onclick = () => { pending = 0; renderControls(state, state.seats.find((s) => s.id === you), state.hostId === you); };
+$('splitBtn').onclick = () => send({ t: 'split' });
+$('insYes').onclick = () => send({ t: 'insurance', take: true });
+$('insNo').onclick = () => send({ t: 'insurance', take: false });
 $('betGo').onclick = () => { if (pending) { send({ t: 'bet', amount: pending }); lastBet = pending; } };
 $('hitBtn').onclick = () => send({ t: 'hit' });
 $('standBtn').onclick = () => send({ t: 'stand' });
@@ -381,6 +395,6 @@ $('codeBtn').onclick = copyLink; $('linkBtn').onclick = copyLink;
 addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || !state || $('actBox').hidden) return;
   const k = e.key.toLowerCase();
-  if (k === 'h') send({ t: 'hit' }); else if (k === 's') send({ t: 'stand' }); else if (k === 'd' && !$('dblBtn').disabled) send({ t: 'double' });
+  if (k === 'h') send({ t: 'hit' }); else if (k === 's') send({ t: 'stand' }); else if (k === 'd' && !$('dblBtn').disabled) send({ t: 'double' }); else if (k === 'p' && !$('splitBtn').disabled) send({ t: 'split' });
 });
 addEventListener('pointerdown', unlock, { once: true });

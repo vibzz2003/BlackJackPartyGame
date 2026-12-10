@@ -15,5 +15,9 @@ ws.on('message', (raw) => {
   if (m.phase === 'betting' && s.state === 'betting' && lastBetRound !== m.round) {
     lastBetRound = m.round; setTimeout(() => send({ t: 'bet', amount: Math.min(50, m.settings.maxBet) }), 800);
   }
-  if (m.phase === 'playing' && m.turn === me) setTimeout(() => send({ t: s.total < 16 ? 'hit' : 'stand' }), 1200);
+  if (m.phase === 'insurance' && s.insChoice === null) setTimeout(() => send({ t: 'insurance', take: false }), 600);
+  if (m.phase === 'playing' && m.turn === me) {
+    const h = s.hands[s.activeHand];
+    setTimeout(() => send({ t: s.canSplit && h.cards[0].r === 'A' ? 'split' : h.total < 16 ? 'hit' : 'stand' }), 1200);
+  }
 });
