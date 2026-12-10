@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0b0d14">
+<title>Blackjack Party</title>
+<link rel="stylesheet" href="/style.css">
+<script type="importmap">{ "imports": { "three": "/vendor/three.module.js", "three/addons/": "/vendor/addons/" } }</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="labels"></div>
+<div id="floaters"></div>
+
+<!-- MENU -->
+<section id="menu" class="screen">
+  <div class="panel menu-panel">
+    <h1>♠ Blackjack <span>Party</span></h1>
+    <p class="sub">Host a table as the dealer, or join friends with a room code.</p>
+    <label>Your name<input id="nameIn" maxlength="14" placeholder="e.g. Sam" autocomplete="off"></label>
+    <div class="tabs">
+      <button id="tabCreate" class="tab on">Host a table</button>
+      <button id="tabJoin" class="tab">Join a table</button>
+    </div>
+    <div id="createBox">
+      <div id="createSettings"></div>
+      <button id="createBtn" class="btn primary big">Create table</button>
+    </div>
+    <div id="joinBox" hidden>
+      <label>Room code<input id="codeIn" maxlength="4" placeholder="ABCD" autocomplete="off" autocapitalize="characters"></label>
+      <button id="joinBtn" class="btn primary big">Join table</button>
+    </div>
+    <p id="menuErr" class="err"></p>
+  </div>
+</section>
+
+<!-- GAME HUD -->
+<div id="hud" hidden>
+  <header id="topbar">
+    <button id="codeBtn" class="pill" title="Copy invite link">Table <b id="codeTxt">----</b> <span class="copy">⧉</span></button>
+    <div id="roundTxt" class="pill dim"></div>
+    <div id="timerWrap" class="timer" hidden><div id="timerBar"></div><span id="timerTxt"></span></div>
+    <div class="spacer"></div>
+    <button id="boardBtn" class="icon" title="Scoreboard">🏆</button>
+    <button id="soundBtn" class="icon" title="Sound">🔊</button>
+    <button id="camBtn" class="icon" title="Reset camera">⟲</button>
+    <button id="leaveBtn" class="icon" title="Leave">⏏</button>
+  </header>
+
+  <aside id="board" class="panel hidden-mobile"></aside>
+
+  <div id="banner"></div>
+
+  <section id="lobby" class="panel" hidden>
+    <h2>Waiting room</h2>
+    <p class="muted">Share this code with friends:</p>
+    <div class="bigcode" id="lobbyCode">----</div>
+    <button id="linkBtn" class="btn">Copy invite link</button>
+    <div id="lobbyPlayers"></div>
+    <div id="lobbySettings"></div>
+    <button id="startBtn" class="btn primary big" hidden>Open the table</button>
+    <p id="lobbyHint" class="muted"></p>
+  </section>
+
+  <footer id="controls">
+    <div id="betBox" hidden>
+      <div class="betinfo"><span id="betRange"></span><b id="betPending">$0</b></div>
+      <div id="chips"></div>
+      <div class="row">
+        <button id="betClear" class="btn">Clear</button>
+        <button id="betGo" class="btn primary big">Place bet</button>
+      </div>
+    </div>
+    <div id="actBox" hidden>
+      <button id="hitBtn" class="btn primary big">Hit <kbd>H</kbd></button>
+      <button id="standBtn" class="btn big">Stand <kbd>S</kbd></button>
+      <button id="dblBtn" class="btn big">Double <kbd>D</kbd></button>
+    </div>
+    <div id="hostBox" hidden>
+      <button id="dealBtn" class="btn primary big">Deal now</button>
+      <button id="nextBtn" class="btn primary big">Next round</button>
+      <button id="refillBtn" class="btn">Refill broke</button>
+      <button id="lobbyBtn" class="btn">Back to lobby</button>
+    </div>
+    <p id="status" class="status"></p>
+  </footer>
+
+  <button id="chatBtn" class="fab">💬<i id="chatBadge" hidden>0</i></button>
+  <section id="chat" class="panel closed">
+    <div class="chat-head"><b>Table chat</b><button id="chatClose" class="icon">✕</button></div>
+    <div id="chatLog"></div>
+    <form id="chatForm"><input id="chatIn" maxlength="200" placeholder="Say something…" autocomplete="off"><button class="btn primary">Send</button></form>
+  </section>
+</div>
+
+<div id="toast"></div>
+<script type="module" src="/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+{
+  "name": "blackjack-party",
+  "version": "1.0.0",
+  "description": "Multiplayer 3D Blackjack party game in the browser",
+  "type": "module",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test test/*.test.js",
+    "smoke": "node tools/smoke.js"
+  },
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "three": "^0.187.0",
+    "ws": "^8.23.1"
+  }
+}
